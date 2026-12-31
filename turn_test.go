@@ -240,6 +240,34 @@ func TestStepLimit(t *testing.T) {
 	}
 }
 
+// A model that takes little is asked for the closing message in a request that
+// fits, like those of the steps, with the note and the newest result in it.
+func TestStepLimitOfASmallModel(t *testing.T) {
+	ran, steps := 0, []step{}
+	for range 6 {
+		steps = append(steps, calls("make_order"))
+	}
+	h, m, err := turn(t, func(h *host) {
+		h.plan.MaxSteps = len(steps)
+		h.plan.Fit(3000)
+		h.call = func(llm.Part) string {
+			ran++
+			return fmt.Sprint("order ", ran, strings.Repeat(" r", 2000))
+		}
+	}, append(steps, says("Six orders."))...)
+	if err == nil || !strings.Contains(err.Error(), "step limit") || h.last() != "Six orders." {
+		t.Fatalf("%v, last message %q", err, h.last())
+	}
+	last := m.seen[len(steps)]
+	if n, most := Size(last.Messages), smallBudget(h.plan); n > most {
+		t.Errorf("a conversation of %d characters, where %d fit", n, most)
+	}
+	parts := last.Messages[len(last.Messages)-1].Parts
+	if len(parts) != 2 || !strings.HasPrefix(parts[0].Content, "order 6") || !strings.Contains(parts[1].Text, "step limit") {
+		t.Errorf("the last message: %+v", parts)
+	}
+}
+
 // A model that only repeats itself is told, refused, and then stopped.
 func TestStuckTurnEnds(t *testing.T) {
 	ran := 0
