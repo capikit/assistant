@@ -30,7 +30,8 @@ type Host interface {
 	// Compact summarises older messages when the conversation nears the
 	// model's window (fixed: the size of the prompt and tools, as Size and
 	// ToolsSize count it), or at once when force is set (the model refused the
-	// conversation as too long). A program that makes no summaries returns nil.
+	// conversation as too long). Summary.Compact does it; a program that makes
+	// no summaries returns nil.
 	Compact(fixed int, force bool) error
 	// Save adds a message to the conversation: the model's (role assistant,
 	// with its provider's kind and the model that wrote it), or the results of
@@ -41,6 +42,7 @@ type Host interface {
 	//   agent.tool                   name, status "preparing": a call is being written
 	//   agent.checking               the model looks over what it did
 	//   agent.retry                  reason, attempt, max, seconds: it is asked again
+	//   agent.compacting             auto: older messages are being summarised
 	Emit(event string, payload map[string]any)
 	// Call runs a tool and returns its result: a tool_result with the ID of
 	// the call. It may be called from several goroutines (see Plan.Parallel).

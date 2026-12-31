@@ -7,11 +7,13 @@ The program says what the assistant is for, which tools it has and where the con
 - It speaks to Claude, to OpenAI and the services with the same API, to local servers (Ollama, llama.cpp), and to the command-line tools of a plan (Codex, Claude Code, Antigravity, OpenCode).
 - It waits and asks again when a provider is busy, stalls half way or answers with nothing.
 - It makes the request smaller for a small model, or for an account whose plan takes little.
+- It summarises the older part of a long conversation before the model's window is full.
+- It lets the command-line tools use the program's tools, over MCP, while a turn runs.
 - It stops a model that repeats the same call, and leaves the person a message when a turn has to end before the work does.
 
 | Package | What it has |
 |---|---|
-| `assistant` | `Run`, the loop of a turn; `Host`, what it needs from the program; `Plan`, what a turn runs with |
+| `assistant` | `Run`, the loop of a turn; `Host`, what it needs from the program; `Plan`, what a turn runs with; `Summary`, for long conversations; `MCP`, for the command-line tools |
 | `assistant/llm` | the providers, and what is learned from their errors; `Manager`, those of each workspace |
 
 ```sh
@@ -76,7 +78,63 @@ func Example() {
 }
 ```
 
-`Plan`, `Call` and `Save` are the ones that matter. A program that has no summaries of long conversations returns nil in `Compact`, and one that never asks the model to look over its work returns an empty `Owed` in `Left`.
+`Plan`, `Call` and `Save` are the ones that matter. A program whose conversations are short returns nil in `Compact`, and one that never asks the model to look over its work returns an empty `Owed` in `Left`.
+
+## Long conversations
+
+The same assistant, for a conversation that goes on for months:
+
+```go
+// diary is a clock that people talk with for months: its messages have an ID,
+// and the older ones are summarised when the model's window fills up.
+type diary struct {
+	clock
+	pages []assistant.Stored
+}
+
+func (d *diary) Save(role string, parts []llm.Part, kind, model string, used llm.Usage) error {
+	d.pages = append(d.pages, assistant.Stored{ID: strconv.Itoa(len(d.pages)), Role: role, Parts: parts})
+	return nil
+}
+
+func (d *diary) History() ([]llm.Message, error) { return assistant.History(d.pages), nil }
+
+func (d *diary) Compact(fixed int, force bool) error {
+	kind, model := d.model.Kind(), d.model.DefaultModel()
+	return assistant.Summary{
+		Provider: d.model, Kind: kind, Model: model, Window: assistant.Window(d.ctx, d.model, kind, model),
+		System: "You summarise a conversation between a person and an assistant that tells the time. Write only the summary.",
+	}.Compact(d, d.pages, fixed, force)
+}
+```
+
+A summary is one more message, saved with `Save`: nothing is deleted, and the person still sees every message. `History` gives the model the latest summary, the turns it kept word for word, and what came after. `Summary.Now` makes one because a person asked.
+
+## Command-line tools
+
+Codex, Claude Code, Antigravity and OpenCode run a loop of their own, on the plan of whoever signed in on the computer. `MCP` runs their turns, and serves them the tools of the program:
+
+```go
+func ExampleMCP() {
+	shop := llm.Program{Name: "shop"}
+	tools := &assistant.MCP{Program: shop, URL: "http://127.0.0.1:8080/mcp", Instructions: "It tells the time."}
+	routes := http.NewServeMux()
+	routes.Handle("/mcp", tools)
+	go http.ListenAndServe("127.0.0.1:8080", routes)
+
+	codex, err := shop.Build(llm.Spec{Kind: "codex"})
+	if err != nil {
+		panic(err)
+	}
+	question := llm.Message{Role: "user", Parts: []llm.Part{{Type: "text", Text: "What time is it?"}}}
+	c := &clock{ctx: context.Background(), model: codex, talk: []llm.Message{question}}
+	if err := tools.Run(c); err != nil {
+		slog.Error("the turn did not end well", "error", err)
+	}
+}
+```
+
+The handler needs no sign-in in front of it. Each turn has a token of its own, which reaches the tools of its `Plan` through `Host.Call` and ends with the turn. `llm.ExternalAgent` tells these providers from the others, whose turns go to `assistant.Run`.
 
 ## The name of the program
 
