@@ -387,6 +387,9 @@ func wrapUp(h Host, p Plan, why string) {
 		} else {
 			hist = append(hist, llm.Message{Role: "user", Parts: []llm.Part{ask}})
 		}
+		if p.Small > 0 {
+			hist = fitHistory(hist, smallBudget(p))
+		}
 		req := llm.Request{Model: p.Model, System: p.System, Messages: hist, Tools: p.Tools, MaxTokens: min(p.MaxOut, 4000), Effort: p.Effort, Reasoning: p.Reasoning}
 		if resp, err := Stream(h, p.Provider, req, Retries, func(llm.Event) {}); err == nil {
 			for _, part := range resp.Message.Parts {
