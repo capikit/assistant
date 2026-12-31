@@ -1,0 +1,91 @@
+package assistant
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/capikit/assistant/llm"
+)
+
+// maxSame is how many times a call may give the same result in one message
+// before it is no longer made; maxSameLive is that of a call about something
+// that moves by itself (a run that is going on).
+const (
+	maxSame     = 3
+	maxSameLive = 6
+)
+
+// maxStuck is how many answers in a row may hold nothing but such calls
+// before the turn ends.
+const maxStuck = 3
+
+// repeats counts the calls of one message that gave what they had given
+// before: a model that repeats one is told so, then refused, instead of
+// going round until the step limit.
+type repeats struct {
+	reads, live map[string]bool // Plan.ReadOnly and Plan.Live
+	mu          sync.Mutex
+	last        map[string]*lastResult
+}
+
+type lastResult struct {
+	out string
+	n   int
+}
+
+func callKey(c llm.Part) string { return c.Name + "\x00" + string(c.Input) }
+
+// before says how long to wait before a call is made again, and why it is
+// not made at all.
+func (r *repeats) before(c llm.Part) (wait time.Duration, refused string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	was := r.last[callKey(c)]
+	if was == nil {
+		return 0, ""
+	}
+	limit := maxSame
+	if r.live[c.Name] {
+		if limit = maxSameLive; was.n > 1 { // 2, 4, 8, 16 seconds: a wait that is of use
+			wait = repeatWait << (was.n - 1)
+		}
+	}
+	if was.n >= limit {
+		return 0, fmt.Sprintf("Not run: this exact call already gave this exact result %d times in this message, and nothing changed since. Its result is above. Do something else, or stop and tell the user what blocks you.", was.n)
+	}
+	return wait, ""
+}
+
+// repeatWait is half of the first wait.
+const repeatWait = time.Second
+
+// note keeps a call's result and says so on one it had given before. Once
+// something was changed, every call may give something new: they start again.
+func (r *repeats) note(c llm.Part, res llm.Part) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	key := callKey(c)
+	was := r.last[key]
+	if was != nil && was.out == res.Content {
+		was.n++
+		return res.Content + fmt.Sprintf("\n\n(Note: you have now made exactly this call and got exactly this result %d times in this message. Doing it again changes nothing: try something else, or stop and tell the user what blocks you.)", was.n)
+	}
+	if r.last == nil || !r.reads[c.Name] && !res.IsError {
+		r.last = map[string]*lastResult{}
+	}
+	r.last[key] = &lastResult{out: res.Content, n: 1}
+	return res.Content
+}
+
+// pause waits, unless the turn is stopped first.
+func pause(ctx context.Context, d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
+}
