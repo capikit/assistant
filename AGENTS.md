@@ -13,9 +13,13 @@ family is in [the standard of capikit](https://github.com/capikit/.github/blob/m
   `TestCLIsRunWithoutTheProgramsSettings` runs all of them: a new one is in it by being in `Kinds`. The folders and the
   command to sign in are made of the name too: a change there loses the sign-ins people have.
 - **A command-line tool has only the program's tools**: no shell, no files, no web.
+- **A token of `MCP` works for one turn**: it reaches the tools of that `Plan` and no others, and ends with the turn. A
+  change there keeps the tests of `mcp_test.go` that try the rest.
 - **A provider is reached only by its official way**: its public API, or its own command line.
 - **Connections to addresses that people choose go through `netguard`.**
 - **A `Plan` crosses to another process as JSON.** What the loop needs to know is a value in it, never a function.
+- What is saved in a conversation is read years later: `SummaryPart`, its `Meta` and the part of type `session` keep
+  their form.
 - Words for the model are behaviour. Change them alone, and say in the pull request with which models they were tried.
 - An API key is never in an error or a log. What a provider answers is shown without the identifiers of the account.
 - Tests use made-up servers and scripts (`llm/testdata`), never a real provider. Waits pass at once in `synctest`.
